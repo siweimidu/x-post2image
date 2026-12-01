@@ -26,6 +26,7 @@ test("documented files exist", async () => {
     "scripts/insight/render_long_card.py",
     "scripts/insight/render_article_card.py",
     "scripts/insight/render_two_page.py",
+    "scripts/insight/render_video_pages.py",
     "scripts/lib/tweet.mjs",
     "scripts/lib/render.mjs",
     "scripts/lib/screenshot.mjs",

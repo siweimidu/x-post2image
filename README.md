@@ -14,7 +14,7 @@
 - **可编辑互动数据**：评论 / 转发 / 点赞 / 曝光数量可覆盖，用于设计稿或演示（不能当作真实数据）。
 - **中文翻译**：`--translate zh-CN` 自动翻译正文、引用推文和投票选项，并在卡片上显示「翻译自英语」；`--bilingual` 可同时保留原文。
 - **默认翻译**：`--translate zh-CN` 时，短内容（≤ `--bilingual-threshold`，默认 700 字符）自动同时显示原文和中文翻译，字号按参考图加大；长内容显示翻译并用 `AI 翻译` 标记。
-- **长推文 X 风格长卡**：超过阈值（默认 360 字符）自动切换为 X 官方风格长卡；当长卡高度超过 `--spread-threshold`（默认 1400px）时，再自动变成左右两张 X 官方卡片；内容再多会自动扩展为三张（真实头像、官方 X 标、帖子配图、代码块、日期/时区，内容不溢出）。
+- **长推文 X 风格长卡**：超过阈值（默认 360 字符）自动切换为 X 官方风格长卡；当文本达到 `--video-threshold`（默认 900 字符）时优先输出 **2/3/4 页、每页 1920×1080 的 16:9 视频帧**；长卡高度超过 `--spread-threshold` 时仍可输出左右多页卡片。
 - **完整内容生产线**：`scripts/insight.mjs` 提供选题 URL → 核验 → 100 分评分 → URL/正文哈希去重 → 自适应双语排版 → 中文配文 → QA → 历史记录 → 微信 iLink 私有交付。
 - **媒体本地化 / 离线重渲**：头像和配图下载为 data URL 并缓存，第一次成功后可 `--offline` 重渲。
 - **高清输出**：默认 600 CSS px 宽 × 2 倍像素密度 = 1200 px 宽 PNG。
@@ -124,23 +124,27 @@ node scripts/x-post2image.mjs --doctor
 
 完整参数见 [`SKILL.md`](SKILL.md) 或 `node scripts/x-post2image.mjs --help`。
 
-## 长推文：X 风格长卡（自动两页）
+## 长推文：多页卡片与 16:9 视频帧
 
-当推文文本达到 **360 字符**（可用 `--long-threshold` 调整）时，`--layout auto` 会自动从普通 X 单页卡片切换成 **X 官方风格长卡**；如果长卡高度超过 **1400px**（可用 `--spread-threshold` 调整），会自动切换成左右两页的 X 官方卡片：
+当推文文本达到 **360 字符**（可用 `--long-threshold` 调整）时，`--layout auto` 会自动从普通 X 单页卡片切换成 **X 官方风格长卡**；如果长卡高度超过 **1400px**（可用 `--spread-threshold` 调整），会自动切换成左右多页 X 官方卡片。
 
-- 两张白色圆角卡片并排，内容更多时自动扩展为三张；每张都有真实头像、姓名、@handle、认证徽章、官方 X 标；
-- 左页放正文第一部分，后续内容依次向右；帖子配图和图表放在最右边的最后一页；
-- 底部显示日期、时区 pill 与 `AI 翻译`；
-- 自动按段落切分，不把句子切成两半。
+当文本达到 **900 字符**（可用 `--video-threshold` 调整）时，`--layout auto` 优先输出 **2/3/4 页独立 1920×1080 16:9 视频帧**：
+
+- 每页一个单独文件：`card-01.png`、`card-02.png` ……；
+- 页面数量按内容自动选择，最多 4 页；
+- 每页都有真实头像、姓名、@handle、认证徽章、官方 X 标；
+- 最后页放帖子配图/图表，日期和 `UTC+8` 同一行，末尾有 `AI 翻译`；
+- 特殊 emoji/异常符号会统一清理，长 URL 自动换行。
 
 ```bash
-# 自动：超过 360 字符走 X 风格长卡，超过 1400px 自动变两页
+# 自动：超过 360 字符走长卡，超过 900 字符优先走 16:9 视频帧
 node scripts/x-post2image.mjs "<url>" --translate zh-CN --out long.png
 
-# 强制两页 / 强制长卡 / 强制单页
+# 强制两页 / 强制长卡 / 强制单页 / 强制 16:9 视频帧
 node scripts/x-post2image.mjs "<url>" --layout spread --out spread.png
 node scripts/x-post2image.mjs "<url>" --layout tall --out tall.png
 node scripts/x-post2image.mjs "<url>" --layout single --out single.png
+node scripts/x-post2image.mjs "<url>" --layout video --out frame.png
 ```
 
 长卡由 Pillow 确定性渲染，需要 Python 3.10+ 和 Pillow（见 `requirements.txt`）。
@@ -237,7 +241,7 @@ x-post2image/
 ├── requirements.txt         # Insight 渲染器 Pillow 依赖
 ├── scripts/
 │   ├── x-post2image.mjs     # 单条推文原生卡片 CLI
-│   ├── long.mjs             # 长推文 X 风格长卡 / 可选两页
+│   ├── long.mjs             # 长推文长卡 / 多页 / 16:9 视频帧
 │   ├── insight.mjs          # Insight 内容生产线总入口
 │   ├── lib/                 # 取数、媒体缓存、翻译、渲染、截图、格式化
 │   └── insight/             # 核验、评分、Pillow 渲染、QA、打包、每日任务

@@ -12,6 +12,17 @@ import { defaultCacheDir, fetchTweet, resolveTweetInput } from "./lib/tweet.mjs"
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+function sanitizeDisplayText(text) {
+  return String(text || "")
+    .replace(/[\u200B-\u200D\uFE0F\uFE0E]/g, "")
+    .replace(/[➤▪●◆■▶►•]/g, "-")
+    .replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}]/gu, "")
+    .replace(/\u00A0/g, " ")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/(^|\n)\s*-\s*/g, "$1- ")
+    .trim();
+}
+
 function splitParagraphs(text) {
   const paragraphs = String(text || "")
     .split(/\n+/)
@@ -39,7 +50,7 @@ function blockFor(text) {
 }
 
 export function buildLongCardData(tweet, options = {}) {
-  const text = String(options.text || tweet.text || "").trim();
+  const text = sanitizeDisplayText(options.text || tweet.text || "");
   const paragraphs = splitParagraphs(text);
   const firstParagraph = paragraphs[0] || "";
   const providedTitle = String(options.title || "").trim();
@@ -172,18 +183,16 @@ function longDate(dateValue) {
 }
 
 export function buildArticleCardData(tweet, options = {}) {
-  const text = String(options.text || tweet.text || "")
-    .trim()
-    .replace(/➤/g, "•")
-    .replace(/▪/g, "•");
+  const text = sanitizeDisplayText(options.text || tweet.text || "");
   const bilingual = Boolean(options.bilingual && options.originalText);
+  const originalText = sanitizeDisplayText(options.originalText || "");
   return {
     author: tweet.author?.name || "",
     handle: tweet.author?.screenName ? `@${tweet.author.screenName}` : "",
     avatar: options.avatar || "",
     verified: Boolean(tweet.author?.verified),
     text,
-    segments: bilingual ? bilingualSegments(options.originalText, text) : splitCodeSegments(text),
+    segments: bilingual ? bilingualSegments(originalText, text) : splitCodeSegments(text),
     date_display: longDate(tweet.createdAt),
     timezone_label: "UTC+8",
     translation_label: options.translated ? "AI 翻译" : "原文",
@@ -222,10 +231,7 @@ export async function renderArticleCard(data, { out, python = process.env.PYTHON
 }
 
 export function buildSpreadCardData(tweet, options = {}) {
-  const text = String(options.text || tweet.text || "")
-    .trim()
-    .replace(/➤/g, "•")
-    .replace(/▪/g, "•");
+  const text = sanitizeDisplayText(options.text || tweet.text || "");
   return {
     author: tweet.author?.name || "",
     handle: tweet.author?.screenName ? `@${tweet.author.screenName}` : "",
@@ -264,6 +270,51 @@ export async function renderSpreadCard(data, { out, python = process.env.PYTHON 
     }
     const match = `${result.stdout || ""}`.match(/\{[\s\S]*\}\s*$/);
     if (!match) throw new Error(`Could not parse two-page renderer output: ${result.stdout}`);
+    return JSON.parse(match[0]);
+  } finally {
+    await rm(inputPath, { force: true }).catch(() => {});
+  }
+}
+
+export function buildVideoCardData(tweet, options = {}) {
+  const text = sanitizeDisplayText(options.text || tweet.text || "");
+  return {
+    author: tweet.author?.name || "",
+    handle: tweet.author?.screenName ? `@${tweet.author.screenName}` : "",
+    avatar: options.avatar || "",
+    verified: Boolean(tweet.author?.verified),
+    text,
+    media: options.media || [],
+    date_display: longDate(tweet.createdAt),
+    timezone_label: "UTC+8",
+    translation_label: options.translated ? "AI 翻译" : "原文",
+  };
+}
+
+export async function renderVideoPages(data, { out, python = process.env.PYTHON || "python", width = 1920, height = 1080, scale = 1 } = {}) {
+  const output = path.resolve(out);
+  await mkdir(path.dirname(output), { recursive: true });
+  const inputPath = `${output}.input.json`;
+  await writeFile(inputPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  try {
+    const result = spawnSync(python, [
+      path.join(here, "insight", "render_video_pages.py"),
+      "--input",
+      inputPath,
+      "--output",
+      output,
+      "--width",
+      String(width),
+      "--height",
+      String(height),
+      "--scale",
+      String(scale),
+    ], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+    if (result.status !== 0) {
+      throw new Error(`${python} failed: ${(result.stderr || result.stdout || "").slice(-500)}`);
+    }
+    const match = `${result.stdout || ""}`.match(/\{[\s\S]*\}\s*$/);
+    if (!match) throw new Error(`Could not parse video-pages renderer output: ${result.stdout}`);
     return JSON.parse(match[0]);
   } finally {
     await rm(inputPath, { force: true }).catch(() => {});

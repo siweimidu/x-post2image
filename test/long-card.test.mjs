@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildArticleCardData, buildLongCardData } from "../scripts/long.mjs";
+import { buildArticleCardData, buildLongCardData, buildVideoCardData } from "../scripts/long.mjs";
 import { pngSize } from "../scripts/lib/screenshot.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,6 +33,40 @@ test("buildArticleCardData can emit original + translation segments", () => {
   });
   assert.deepEqual(data.segments.map((segment) => segment.type), ["text", "translation"]);
   assert.equal(data.body_size, 34);
+});
+
+test("buildVideoCardData sanitizes bullets/emoji and keeps media", () => {
+  const tweet = JSON.parse(readFileSync(path.join(root, "test", "fixtures", "long-tweet.json"), "utf8"));
+  tweet.text = "➤ 第一点 🚀\n➤ 第二点";
+  const data = buildVideoCardData(tweet, { text: tweet.text, avatar: "test/fixtures/test-avatar.png" });
+  assert.ok(data.text.includes("- 第一点"));
+  assert.ok(!data.text.includes("➤"));
+  assert.ok(!data.text.includes("🚀"));
+});
+
+test("Pillow video renderer outputs 1920x1080 frames", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "x2i-video-"));
+  try {
+    const tweet = JSON.parse(readFileSync(path.join(root, "test", "fixtures", "long-tweet.json"), "utf8"));
+    const data = buildVideoCardData(tweet, { text: tweet.text, avatar: path.join(root, "test", "fixtures", "test-avatar.png") });
+    const input = path.join(dir, "video.json");
+    const output = path.join(dir, "frame.png");
+    await (await import("node:fs/promises")).writeFile(input, JSON.stringify(data), "utf8");
+    const result = spawnSync(python, [
+      path.join(root, "scripts", "insight", "render_video_pages.py"),
+      "--input",
+      input,
+      "--output",
+      output,
+    ], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const meta = JSON.parse(result.stdout);
+    assert.equal(meta.layout, "video-16x9");
+    assert.ok(meta.files.length >= 2);
+    assert.deepEqual(pngSize(meta.files[0]), { width: 1920, height: 1080 });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("Pillow long-card renderer outputs 1080x720 spread", async () => {

@@ -3,7 +3,7 @@ name: x-post2image
 description: Use when the user wants an X/Twitter post turned into an image — "tweet screenshot", "save this tweet as a PNG", "把推文做成图片/截图/长图/卡片", "post card for a slide", "archive this X post", "translate this tweet / 翻译这条推文" — or needs a source-audited content pipeline that discovers, verifies, scores, deduplicates, translates, typesets, captions and privately delivers X posts. Renders any public x.com / twitter.com status URL into a high-resolution PNG, with an automatic tall X-official-style article card for long posts, through one self-contained Node CLI; includes an optional Pillow insight-card pipeline with adaptive bilingual layout and WeChat review delivery.
 license: MIT
 metadata:
-  version: "2.1.5"
+  version: "2.2.0"
   upstream: "https://github.com/Yunshiro/x-post2image"
   upstream_insight: "https://github.com/ljunnan24-hash/x-insight-cards"
   compatibility: "Node.js >= 18; Chrome/Chromium or Playwright; Python 3.10+ + Pillow for insight rendering"
@@ -62,6 +62,7 @@ The result contains `ok`, `id`, `url`, `author`, `text`, `metrics`, `theme`, `tr
 | Smaller card, 1× pixels | `node scripts/x-post2image.mjs <url> --width 500 --scale 1` |
 | Rounded card on transparent background | `node scripts/x-post2image.mjs <url> --frame card --transparent` |
 | Long post → X-article tall card | `node scripts/x-post2image.mjs <url> --layout tall --out long.png` |
+| Long post → 16:9 video frames | `node scripts/x-post2image.mjs <url> --layout video --out frame.png` |
 | Optional two-page spread | `node scripts/x-post2image.mjs <url> --layout spread --out spread.png` |
 | Force single page | `node scripts/x-post2image.mjs <url> --layout single` |
 | Batch several posts (parallel by default) | `node scripts/x-post2image.mjs <url1> <url2> --out-dir out/` |
@@ -84,7 +85,8 @@ node scripts/x-post2image.mjs <url...> --out-dir out/ --concurrency 6
 实测踩坑（已内置修复，写在这里避免重犯）：
 - **别再串行跑多帖**：默认并发 = min(4, CPU)；`--concurrency` 可覆盖。命中缓存更快。
 - **翻译 429 限流**：`--translate` 遇 429 / 5xx 会**自动指数退避重试**（最多 4 次），无需手工重跑。
-- **长帖自动双页**：卡高超过 `--spread-threshold`（默认 1400px）会**自动切成两页**（即使带了 `--bilingual`）。长帖建议**纯中文**（不加 `--bilingual`），短/中帖再加 `--bilingual`。
+- **长帖自动分页**：默认超过 900 字符输出 **2/3/4 页 1920×1080 16:9 视频帧**（每页单独 PNG）；只有强制 `--layout tall`/`--layout spread` 才使用长卡或横向拼页。`--video-width`/`--video-height` 可改尺寸。
+- **特殊符号清理**：emoji、项目符号和异常字符会统一转为安全字符，长 URL 自动换行，不再出现方块/乱码。
 - **双页断词已修**：分页按句/段/单词边界切，不再把 “Gemini Omni Flash” 劈成 “F / lash”。
 - **官网一手截图**：多页截图用 `scripts/capture.mjs`（并行 6 + 本地 Chrome + thum.io/mshots 服务端兜底），被墙域名也能出图：
 
@@ -98,7 +100,7 @@ node scripts/capture.mjs --out-dir out/pages --manifest items.json   # [{"name":
 
 When a post reaches `--long-threshold` characters (default 360), `--layout auto` switches from the normal single X card to a **tall X-official-style article card** (1080 px wide, height grows with content). Short translated posts (≤ `--bilingual-threshold`, default 700 characters) keep the original and Chinese translation both visible in large type, like the reference; longer translated posts use the translation with an `AI 翻译` label. If the tall card grows beyond `--spread-threshold` pixels (default 1400), it automatically switches to the **two-page side-by-side X-card layout** modeled on the reference: two (or three, when needed) white rounded cards, each with real avatar/name/handle/verified badge and official X logo, text split at paragraph/word boundaries (never mid-word), post images on the rightmost (last) page, and date/timezone + `AI 翻译` footers.
 
-Use `--layout tall` to force tall on a shorter post, `--layout single` to force the normal card, `--layout spread` to force the two-page card. `--html-only` is not supported for long-card layouts. Rendering uses `scripts/insight/render_article_card.py` (tall) or `render_two_page.py` (two-page).
+Use `--layout tall` to force tall on a shorter post, `--layout single` to force the normal card, `--layout spread` to force the two-page card, and `--layout video` to force 16:9 video frames. `--video-width` / `--video-height` control the frame size (default 1920×1080). `--html-only` is not supported for long-card layouts. Rendering uses `scripts/insight/render_article_card.py` (tall), `render_two_page.py` (side-by-side cards) or `render_video_pages.py` (16:9 frames).
 
 ## Two modes
 
@@ -179,6 +181,8 @@ See `references/insight-discovery.md`, `insight-caption.md`, `insight-scheduling
 | `--no-webfont` | Skip X's Chirp webfont (fast offline renders) | auto |
 | `--layout <name>` | `auto` / `single` / `tall` / `spread` | `auto` |
 | `--long-threshold <n>` | Character count that triggers tall layout | `360` |
+| `--video-threshold <n>` | Character count that triggers 16:9 video frames | `900` |
+| `--video-width <px>` / `--video-height <px>` | 16:9 frame size | `1920×1080` |
 | `--spread-threshold <px>` | Tall height that auto-switches to two pages | `1400` |
 | `--bilingual-threshold <n>` | Short translated posts show original + translation | `700` |
 | `--python <bin>` | Python with Pillow for long cards | `python` |
@@ -262,6 +266,7 @@ Start with `node scripts/x-post2image.mjs --doctor` whenever the environment is 
 | `scripts/insight.mjs` | Insight pipeline router (search/verify/rank/render/qa/pack/daily/history) |
 | `scripts/insight/render_article_card.py` | Tall X-official-style long article renderer |
 | `scripts/insight/render_two_page.py` | Two-page side-by-side X-card renderer |
+| `scripts/insight/render_video_pages.py` | 2-4 page 1920×1080 16:9 video-frame renderer |
 | `scripts/insight/render_card.py` | Adaptive bilingual insight-card renderer |
 | `scripts/insight/` | Candidate verification, scoring, Pillow renderer, QA, history, scheduling |
 | `scripts/insight/delivery/` | Optional WeChat iLink / File Transfer Assistant delivery |

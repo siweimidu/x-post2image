@@ -9,7 +9,7 @@ import { renderCardHtml, applyMetricOverrides } from "./lib/render.mjs";
 import { embedMedia } from "./lib/media.mjs";
 import { cacheImageFile } from "./lib/media.mjs";
 import { translateText, translateTweet } from "./lib/translate.mjs";
-import { buildArticleCardData, buildLongCardData, buildSpreadCardData, renderArticleCard, renderLongCard, renderSpreadCard } from "./long.mjs";
+import { buildArticleCardData, buildLongCardData, buildSpreadCardData, buildVideoCardData, renderArticleCard, renderLongCard, renderSpreadCard, renderVideoPages } from "./long.mjs";
 import {
   defaultCacheDir,
   fetchTweet,
@@ -69,10 +69,10 @@ APPEARANCE
       --no-avatar        Hide the author avatar
       --no-webfont       Do not load X's Chirp webfont (faster offline renders)
       --css <file>       Append custom CSS to the card
-      --layout <name>    auto | single | tall | spread (auto uses a tall
-                         X-article card for long posts; spread = optional
-                         two-page article layout)
+      --layout <name>    auto | single | tall | spread | video (auto uses
+                         video 16:9 pages for long posts)
       --long-threshold <n>  Character count that triggers tall layout (default 360)
+      --video-threshold <n> Character count that triggers 16:9 video pages (default 900)
       --spread-threshold <px>  Tall-card height that auto-switches to two pages (default 1400)
       --bilingual-threshold <n>  Short translated posts show original + translation (default 700)
       --long-height <px>  Spread card height (default 640/760/900 by text length)
@@ -143,6 +143,9 @@ function parseArgv(argv) {
     longThreshold: 360,
     spreadThreshold: 1400,
     bilingualThreshold: 700,
+    videoThreshold: 900,
+    videoWidth: 1920,
+    videoHeight: 1080,
     longHeight: null,
     title: "",
     subtitle: "",
@@ -195,6 +198,9 @@ function parseArgv(argv) {
     ["--translation-provider", "translationProvider"],
     ["--layout", "layout"],
     ["--long-threshold", "longThreshold"],
+    ["--video-threshold", "videoThreshold"],
+    ["--video-width", "videoWidth"],
+    ["--video-height", "videoHeight"],
     ["--spread-threshold", "spreadThreshold"],
     ["--bilingual-threshold", "bilingualThreshold"],
     ["--long-height", "longHeight"],
@@ -286,12 +292,15 @@ function parseArgv(argv) {
   if (!["auto", "playwright", "chrome"].includes(options.engine)) {
     throw usageError(`--engine must be auto, playwright or chrome (got "${options.engine}")`);
   }
-  if (!["auto", "single", "tall", "spread"].includes(options.layout)) {
-    throw usageError(`--layout must be auto, single, tall or spread (got "${options.layout}")`);
+  if (!["auto", "single", "tall", "spread", "video"].includes(options.layout)) {
+    throw usageError(`--layout must be auto, single, tall, spread or video (got "${options.layout}")`);
   }
   options.longThreshold = clampInteger(options.longThreshold, 80, 10_000, "--long-threshold");
   options.spreadThreshold = clampInteger(options.spreadThreshold, 600, 10_000, "--spread-threshold");
   options.bilingualThreshold = clampInteger(options.bilingualThreshold, 80, 10_000, "--bilingual-threshold");
+  options.videoThreshold = clampInteger(options.videoThreshold, 200, 20_000, "--video-threshold");
+  options.videoWidth = clampInteger(options.videoWidth, 640, 4096, "--video-width");
+  options.videoHeight = clampInteger(options.videoHeight, 360, 4096, "--video-height");
   options.concurrency = options.concurrency === null ? null : clampInteger(options.concurrency, 1, 16, "--concurrency");
   if (options.frame && !["none", "card"].includes(options.frame)) {
     throw usageError(`--frame must be none or card (got "${options.frame}")`);
@@ -365,7 +374,7 @@ async function renderOne(input, options, sharedCss) {
     originalText &&
     textLength <= options.bilingualThreshold,
   );
-  const useLongLayout = options.layout === "spread" || options.layout === "tall" || shouldBilingual || (options.layout === "auto" && textLength >= options.longThreshold);
+  const useLongLayout = options.layout === "spread" || options.layout === "tall" || options.layout === "video" || shouldBilingual || (options.layout === "auto" && textLength >= options.longThreshold);
 
   if (useLongLayout) {
     if (options.htmlOnly) {
@@ -390,6 +399,42 @@ async function renderOne(input, options, sharedCss) {
           })),
       )
     ).filter(Boolean);
+    if (options.layout === "video" || (options.layout === "auto" && textLength >= options.videoThreshold)) {
+      const videoData = buildVideoCardData(tweet, {
+        text: tweet.text,
+        avatar: avatarFile,
+        media: mediaFiles,
+        translated: Boolean(tweet.translation?.changed),
+      });
+      const videoShot = await renderVideoPages(videoData, {
+        out: outputPath,
+        python: options.python,
+        width: options.videoWidth,
+        height: options.videoHeight,
+        scale: 1,
+      });
+      return {
+        ok: true,
+        id: tweet.id,
+        url: tweet.url,
+        author: tweet.author,
+        text: tweet.text,
+        metrics: tweet.metrics,
+        theme: "x-article",
+        layout: "video-16x9",
+        out: videoShot.out,
+        files: videoShot.files,
+        pages: videoShot.pages,
+        body_size: videoShot.body_size,
+        html: null,
+        width: videoShot.width,
+        height: videoShot.height,
+        engine: "pillow-video-pages",
+        source: tweet._meta?.source || "unknown",
+        translation: tweet.translation || null,
+        bytes: null,
+      };
+    }
     if (options.layout === "spread") {
       const spreadData = buildSpreadCardData(tweet, {
         text: tweet.text,
